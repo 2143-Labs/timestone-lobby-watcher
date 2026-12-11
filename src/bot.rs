@@ -124,15 +124,16 @@ fn discord_safe(s: &str, max_chars: usize) -> String {
     out
 }
 
-/// "1/7 players", "7/7 players (full)", or "2 players" when Steam reports no
+/// "1/8 players", "8/8 players (full)", or "2 players" when Steam reports no
 /// member limit. Timestone v0.6 rooms hold 2-8 members, so the limit varies.
 ///
-/// One of those members is a placeholder the hook keeps in the room so Steam
-/// does not destroy the lobby, and the member limit counts it too: Steam's
-/// figures are both one too high for players looking at Discord, so both are
-/// shown one lower. The rest of the watcher keeps Steam's raw counts.
+/// Timestone creates each room with a Steam member limit one above the size
+/// its host chose (listing headroom, so full rooms stay in Steam's search) and
+/// publishes that size as the `capacity` lobby data. The member count is real
+/// players, host included, so it is shown as-is while the limit loses its
+/// spare slot.
 fn player_count(l: &Lobby) -> String {
-    let players = l.members.saturating_sub(1);
+    let players = l.members;
     match l.max_members {
         Some(max) => {
             let slots = max.saturating_sub(1);
@@ -435,19 +436,19 @@ mod tests {
     }
 
     #[test]
-    fn player_count_hides_the_placeholder_slot() {
+    fn player_count_counts_the_host_and_hides_the_headroom_slot() {
         let mut l = lobby("a", 1, 2);
-        l.members = 2;
-        assert_eq!(player_count(&l), "1/7 players");
-        l.members = 8;
-        assert_eq!(player_count(&l), "7/7 players (full)");
-        l.members = 3;
-        l.max_members = None;
-        assert_eq!(player_count(&l), "2 players");
-        // A room holding only the placeholder has no players in it.
-        l.max_members = Some(8);
+        l.max_members = Some(9);
         l.members = 1;
-        assert_eq!(player_count(&l), "0/7 players");
+        assert_eq!(player_count(&l), "1/8 players");
+        l.members = 8;
+        assert_eq!(player_count(&l), "8/8 players (full)");
+        l.max_members = Some(3);
+        l.members = 2;
+        assert_eq!(player_count(&l), "2/2 players (full)");
+        l.max_members = None;
+        l.members = 3;
+        assert_eq!(player_count(&l), "3 players");
     }
 
     #[test]
@@ -495,7 +496,7 @@ mod tests {
         assert!(json["fields"][0]["value"]
             .as_str()
             .unwrap()
-            .contains("0/7 players"));
+            .contains("1/7 players"));
     }
 
     #[test]
