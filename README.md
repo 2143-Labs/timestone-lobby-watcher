@@ -103,8 +103,13 @@ numbers.
 Updating a deployed watcher: it is built into the system closure through the
 `timestone-lobby-watcher` flake input in dotfiles, and the `lobby-watcher-up`
 wrapper has the old binary's store path baked in. After `nixos-rebuild switch`
-restart the graphical session (or reboot) so the autostart wrapper relaunches
-the new binary, then check `readlink /proc/$(pgrep -x lobby-watcher)/exe`.
+reboot the steam VM so the autostart wrapper relaunches the new binary. A
+graphical-session restart is not enough: a wrapper from an earlier session can
+outlive it and keep respawning the old binary next to the new one, and then
+both edit the Discord card. After the reboot, check that
+`pgrep -x lobby-watcher` prints exactly one PID and that
+`readlink /proc/$(pgrep -x lobby-watcher)/exe` is the path in
+`/run/current-system/sw/bin/lobby-watcher-up`.
 
 The bot fails gracefully: a bad token logs `event="discord_error"` and the
 watcher keeps polling.
