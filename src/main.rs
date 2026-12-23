@@ -28,6 +28,10 @@ pub(crate) const APP_ID: u32 = 357190; // Ultimate Marvel vs. Capcom 3
 const POLL_INTERVAL: Duration = Duration::from_secs(15);
 const SEARCH_DEADLINE: Duration = Duration::from_secs(20);
 const INIT_RETRY: Duration = Duration::from_secs(5);
+/// Give up after this many failed `SteamAPI_Init` attempts. Each failure leaks
+/// a `/dev/urandom` fd inside the Steam client library, so a fresh process
+/// (started by the wrapper) recovers the fd table.
+const MAX_INIT_ATTEMPTS: u32 = 12;
 /// Exit when no lobby poll completes for this long. The XDG-autostart wrapper
 /// in dotfiles/nixos/steam-configuration.nix respawns the process after 10 s,
 /// which is the only reliable recovery from a wedged Steamworks callback pipe.
@@ -119,6 +123,11 @@ pub(crate) struct WatcherState {
 /// cannot trigger a false restart; a heartbeat ahead of `now` is never stale.
 fn poll_is_stale(now_ms: u64, last_poll_ms: u64, timeout: Duration) -> bool {
     now_ms.saturating_sub(last_poll_ms) > timeout.as_millis() as u64
+}
+
+/// True once the init retry budget is spent.
+fn init_exhausted(attempts: u32) -> bool {
+    attempts >= MAX_INIT_ATTEMPTS
 }
 
 fn emit_event(event: &str, lobby: &Lobby) {
@@ -280,22 +289,6 @@ fn main() {
         .init();
     let started = Instant::now();
 
-    let client = loop {
-        match Client::init_app(APP_ID) {
-            Ok(client) => break client,
-            Err(e) => {
-                tracing::error!(
-                    target: EVENT_TARGET,
-                    event = "init_failed",
-                    "SteamAPI init failed: {e:?} - retrying in 5 s \
-                     (Steam running and logged in, account owns UMVC3?)",
-                );
-                std::thread::sleep(INIT_RETRY);
-            }
-        }
-    };
-    let mm = client.matchmaking();
-
     // Steamworks delivers callbacks through the single-threaded loop below. If
     // its IPC pipe wedges, `run_callbacks` keeps returning while no callback is
     // ever delivered again (observed 2026-10-20: 11.5 h with no poll and no
@@ -319,6 +312,27 @@ fn main() {
             std::process::exit(1);
         }
     });
+
+    let mut init_attempts = 0u32;
+    let client = loop {
+        match Client::init_app(APP_ID) {
+            Ok(client) => break client,
+            Err(e) => {
+                init_attempts += 1;
+                tracing::error!(
+                    target: EVENT_TARGET,
+                    event = "init_failed",
+                    "SteamAPI init failed: {e:?} - attempt {init_attempts}/{MAX_INIT_ATTEMPTS} \
+                     (Steam running and logged in, account owns UMVC3?)",
+                );
+                if init_exhausted(init_attempts) {
+                    std::process::exit(1);
+                }
+                std::thread::sleep(INIT_RETRY);
+            }
+        }
+    };
+    let mm = client.matchmaking();
 
     // Plain-text history of created/deleted lobbies. Override the location
     // with LOBBY_LOG_FILE; the watcher never needs the log to keep polling.
@@ -411,6 +425,13 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn init_retries_are_bounded() {
+        assert!(!init_exhausted(0));
+        assert!(!init_exhausted(MAX_INIT_ATTEMPTS - 1));
+        assert!(init_exhausted(MAX_INIT_ATTEMPTS));
+    }
 
     #[test]
     fn utc_from_epoch_is_rfc3339_utc() {
