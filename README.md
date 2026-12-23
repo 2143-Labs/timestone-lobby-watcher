@@ -15,7 +15,7 @@ Prerequisites - on the machine running it:
 - Steam **Linux client running and logged in** as an account that **owns UMVC3**
   (appid 357190). The Steamworks API operates as the logged-in Steam user; there
   is no server-side equivalent. Without this, the service logs `event="init_failed"`
-  every 5 s and retries.
+  every 5 s and exits with status 1 after 12 failed attempts.
 - No config, no flags, no `steam_appid.txt`. One instance per machine. Logs go
   to stdout, coloured only when stdout is a terminal (plain text when the
   wrapper appends to a file); Ctrl+C stops it.
@@ -36,6 +36,10 @@ exits with status 1. The NixOS wrapper that runs it on the steam VM
 (`lobby-watcher-up`) respawns it after 10 s, which re-initialises the
 Steamworks client. This recovers from a wedged Steamworks callback pipe, where
 the process stays alive but no callback is ever delivered again.
+
+The same wrapper restarts it after 12 failed `SteamAPI_Init` attempts (about a
+minute). Each failed attempt leaks a file descriptor inside the Steam client
+library, so retrying forever in one process ends in `Too many open files`.
 
 ## Lobby lifecycle log
 
@@ -124,7 +128,7 @@ Target `lobby_watcher`, filter on `event`:
 | event | fields |
 |---|---|
 | `start` | - |
-| `init_failed` | - |
+| `init_failed` | - (after 12 in a row the process exits 1; the supervisor restarts it) |
 | `search_failed` | - |
 | `created` / `updated` / `deleted` | `lobby.id`, `lobby.name`, `lobby.host`, `lobby.protocol`, `lobby.members`, `lobby.owner` (host SteamID64 for join links; 0 when unknown) |
 | `poll` | `poll`, `total`, `created`, `deleted`, `updated` |
